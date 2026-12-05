@@ -1,0 +1,298 @@
+<?php /** @var View $this **/ ?>
+<?php
+$base = $this->base_uri . 'plugin/firmvera/admin_main/';
+$entity_label = function ($entity, $key) {
+    $name = Language::_('FirmveraPlugin.entity.' . $entity, true);
+    return ($name ?: $entity) . ' #' . $key;
+};
+$entity_url = function ($entity, $key) {
+    if ($entity === 'company') {
+        return $this->base_uri . 'clients/view/' . (int)$key . '/';
+    }
+    return null;
+};
+?>
+<div class="main-content-padding">
+    <?php echo (isset($message) ? $message : null);?>
+
+    <?php
+    // ---------------------------------------------------------------
+    // Status and sync
+    // ---------------------------------------------------------------
+    $this->Widget->clear();
+    $this->Widget->create($this->_('FirmveraPlugin.admin.status_heading', true), ['id' => 'firmvera_status']);
+    ?>
+        <?php if (!$configured) { ?>
+        <div class="alert alert-warning"><?php $this->_('FirmveraPlugin.admin.not_configured');?></div>
+        <?php } ?>
+
+        <?php if ($pause_until > time()) { ?>
+        <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span><?php echo $this->Html->safe(Language::_('FirmveraPlugin.admin.paused', true, date('g:i:s a', $pause_until)));?></span>
+            <?php
+            $this->Form->create($base . 'queue/', ['class' => 'd-inline']);
+            $this->Form->fieldHidden('do', 'resume');
+            $this->Form->fieldSubmit('resume', $this->_('FirmveraPlugin.admin.resume', true), ['class' => 'btn btn-sm btn-outline-secondary']);
+            $this->Form->end();
+            ?>
+        </div>
+        <?php } ?>
+
+        <div class="row g-3 mb-3">
+            <?php
+            $cards = [
+                ['FirmveraPlugin.admin.waiting', $counts['pending']],
+                ['FirmveraPlugin.admin.attention', $counts['failed'] + $counts['needs_link']],
+                ['FirmveraPlugin.admin.synced', $synced],
+                ['FirmveraPlugin.admin.last_run', $last_run ? date('M j, g:i a', $last_run) : $this->_('FirmveraPlugin.admin.never', true)],
+            ];
+            foreach ($cards as $card) {
+            ?>
+            <div class="col-6 col-lg-3">
+                <div class="border rounded p-3 h-100">
+                    <div class="text-muted small"><?php $this->_($card[0]);?></div>
+                    <div class="fs-4 fw-semibold"><?php $this->Html->_($card[1]);?></div>
+                </div>
+            </div>
+            <?php } ?>
+        </div>
+
+        <p class="text-muted mb-0"><?php $this->_('FirmveraPlugin.admin.sync_help');?></p>
+
+    <?php $this->Widget->footer(); ?>
+    <div class="d-flex flex-wrap justify-content-end gap-2">
+        <?php
+        $this->Form->create($base . 'test/', ['class' => 'd-inline disable-on-submit']);
+        $this->Form->fieldHidden('go', '1');
+        $this->Form->fieldSubmit('test', $this->_('FirmveraPlugin.admin.test', true), ['class' => 'btn btn-outline-secondary']);
+        $this->Form->end();
+
+        if ($counts['failed'] > 0) {
+            $this->Form->create($base . 'queue/', ['class' => 'd-inline disable-on-submit']);
+            $this->Form->fieldHidden('do', 'retry_all');
+            $this->Form->fieldSubmit('retry_all', $this->_('FirmveraPlugin.admin.retry_all', true), ['class' => 'btn btn-outline-warning']);
+            $this->Form->end();
+        }
+
+        $this->Form->create($base . 'run/', ['class' => 'd-inline disable-on-submit']);
+        $this->Form->fieldHidden('go', '1');
+        $this->Form->fieldSubmit('run', $this->_('FirmveraPlugin.admin.send_now', true), ['class' => 'btn btn-primary']);
+        $this->Form->end();
+        ?>
+    </div>
+    <?php
+    $this->Widget->end();
+
+    // ---------------------------------------------------------------
+    // Send existing data
+    // ---------------------------------------------------------------
+    $this->Widget->clear();
+    $this->Widget->create($this->_('FirmveraPlugin.admin.backfill_heading', true), ['id' => 'firmvera_backfill']);
+    ?>
+        <p class="text-muted"><?php $this->_('FirmveraPlugin.admin.backfill_help');?></p>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <?php
+            foreach (['clients' => 'FirmveraPlugin.admin.backfill_clients', 'services' => 'FirmveraPlugin.admin.backfill_services'] as $type => $label) {
+                $this->Form->create($base . 'backfill/', ['class' => 'd-inline disable-on-submit']);
+                $this->Form->fieldHidden('type', $type);
+                $this->Form->fieldSubmit('backfill_' . $type, $this->_($label, true), ['class' => 'btn btn-outline-secondary']);
+                $this->Form->end();
+            }
+
+            $this->Form->create($base . 'backfill/', ['class' => 'd-flex flex-wrap align-items-end gap-2 disable-on-submit']);
+            $this->Form->fieldHidden('type', 'invoices');
+            ?>
+                <div>
+                    <label for="firmvera_since" class="form-label small mb-1"><?php $this->_('FirmveraPlugin.admin.invoices_from');?></label>
+                    <input type="date" id="firmvera_since" name="since" class="form-control" value="<?php echo $this->Html->safe(date('Y') . '-01-01');?>">
+                </div>
+            <?php
+            $this->Form->fieldSubmit('backfill_invoices', $this->_('FirmveraPlugin.admin.backfill_invoices', true), ['class' => 'btn btn-outline-secondary']);
+            $this->Form->end();
+            ?>
+        </div>
+        <div class="form-text mt-2"><?php $this->_('FirmveraPlugin.admin.backfill_note');?></div>
+    <?php
+    $this->Widget->end();
+
+    // ---------------------------------------------------------------
+    // Needs attention
+    // ---------------------------------------------------------------
+    $this->Widget->clear();
+    $this->Widget->setBodyWrapper(false);
+    $this->Widget->create($this->_('FirmveraPlugin.admin.attention_heading', true), ['id' => 'firmvera_attention']);
+    ?>
+        <?php if (!empty($attention)) { ?>
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th><?php $this->_('FirmveraPlugin.admin.col_record');?></th>
+                        <th><?php $this->_('FirmveraPlugin.admin.col_problem');?></th>
+                        <th class="text-end"><?php $this->_('FirmveraPlugin.admin.col_action');?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($attention as $item) { ?>
+                    <tr>
+                        <td class="text-nowrap">
+                            <?php $url = $entity_url($item->entity, $item->local_key); ?>
+                            <?php if ($url) { ?>
+                            <a href="<?php echo $this->Html->safe($url);?>"><?php echo $this->Html->safe($entity_label($item->entity, $item->local_key));?></a>
+                            <?php } else { ?>
+                            <?php echo $this->Html->safe($entity_label($item->entity, $item->local_key));?>
+                            <?php } ?>
+                        </td>
+                        <td>
+                            <?php $this->Html->_($item->last_error);?>
+                            <div class="small text-muted"><?php echo $this->Html->safe(Language::_('FirmveraPlugin.admin.tried', true, (int)$item->attempts, date('M j, g:i a', (int)$item->updated_at)));?></div>
+                        </td>
+                        <td>
+                            <div class="d-flex flex-wrap gap-2 justify-content-end">
+                                <?php if ($item->status === 'needs_link') { ?>
+                                    <?php
+                                    $this->Form->create($base . 'queue/', ['class' => 'd-flex gap-1']);
+                                    $this->Form->fieldHidden('do', 'link');
+                                    $this->Form->fieldHidden('id', $item->id);
+                                    $this->Form->fieldText('link_id', '', [
+                                        'class' => 'form-control form-control-sm',
+                                        'placeholder' => $this->_('FirmveraPlugin.admin.firmvera_id', true),
+                                        'style' => 'width: 150px;',
+                                        'autocomplete' => 'off'
+                                    ]);
+                                    $this->Form->fieldSubmit('link', $this->_('FirmveraPlugin.admin.link', true), ['class' => 'btn btn-sm btn-primary']);
+                                    $this->Form->end();
+                                    ?>
+                                <?php } ?>
+                                <?php
+                                $this->Form->create($base . 'queue/', ['class' => 'd-inline']);
+                                $this->Form->fieldHidden('do', 'retry');
+                                $this->Form->fieldHidden('id', $item->id);
+                                $this->Form->fieldSubmit('retry', $this->_('FirmveraPlugin.admin.retry', true), ['class' => 'btn btn-sm btn-outline-secondary']);
+                                $this->Form->end();
+
+                                $this->Form->create($base . 'queue/', ['class' => 'd-inline']);
+                                $this->Form->fieldHidden('do', 'remove');
+                                $this->Form->fieldHidden('id', $item->id);
+                                $this->Form->fieldSubmit('remove', $this->_('FirmveraPlugin.admin.remove', true), ['class' => 'btn btn-sm btn-outline-danger']);
+                                $this->Form->end();
+                                ?>
+                            </div>
+                        </td>
+                    </tr>
+                    <?php } ?>
+                </tbody>
+            </table>
+        </div>
+        <?php } else { ?>
+        <div class="card-body text-center text-muted py-4">
+            <i class="bi bi-check2-circle" style="font-size: 2.2rem; opacity: 0.35;"></i>
+            <p class="mt-2 mb-0"><?php $this->_('FirmveraPlugin.admin.nothing_attention');?></p>
+        </div>
+        <?php } ?>
+    <?php
+    $this->Widget->end();
+
+    // ---------------------------------------------------------------
+    // Settings
+    // ---------------------------------------------------------------
+    $this->Widget->clear();
+    $this->Widget->create($this->_('FirmveraPlugin.admin.settings_heading', true), ['id' => 'firmvera_settings']);
+
+    $this->Form->create($base . 'settings/', ['class' => 'disable-on-submit', 'autocomplete' => 'off']);
+    ?>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="workspace_host" class="form-label"><?php $this->_('FirmveraPlugin.admin.field_workspace_host');?></label>
+                <?php
+                $this->Form->fieldText('workspace_host', $settings['workspace_host'] ?? '', [
+                    'id' => 'workspace_host', 'class' => 'form-control', 'placeholder' => 'yourcompany.firmvera.com'
+                ]);
+                ?>
+                <div class="form-text"><?php $this->_('FirmveraPlugin.admin.hint_workspace_host');?></div>
+            </div>
+            <div class="col-md-6">
+                <label for="api_key" class="form-label">
+                    <?php $this->_('FirmveraPlugin.admin.field_api_key');?>
+                    <?php if ($has_key) { ?><span class="badge bg-success ms-1"><?php $this->_('FirmveraPlugin.admin.api_key_saved');?></span><?php } ?>
+                </label>
+                <?php
+                $this->Form->fieldPassword('api_key', [
+                    'id' => 'api_key', 'class' => 'form-control', 'autocomplete' => 'new-password'
+                ]);
+                ?>
+                <div class="form-text"><?php $this->_('FirmveraPlugin.admin.hint_api_key');?></div>
+            </div>
+            <div class="col-md-6">
+                <label for="id_prefix" class="form-label"><?php $this->_('FirmveraPlugin.admin.field_id_prefix');?></label>
+                <?php
+                $this->Form->fieldText('id_prefix', $settings['id_prefix'] ?? '', ['id' => 'id_prefix', 'class' => 'form-control']);
+                ?>
+                <div class="form-text"><?php $this->_('FirmveraPlugin.admin.hint_id_prefix');?></div>
+
+                <label for="invoice_prefix" class="form-label mt-3"><?php $this->_('FirmveraPlugin.admin.field_invoice_prefix');?></label>
+                <?php
+                $this->Form->fieldText('invoice_prefix', $settings['invoice_prefix'] ?? '', ['id' => 'invoice_prefix', 'class' => 'form-control', 'placeholder' => 'B-']);
+                ?>
+                <div class="form-text"><?php $this->_('FirmveraPlugin.admin.hint_invoice_prefix');?></div>
+            </div>
+            <div class="col-md-6">
+                <div class="form-label"><?php $this->_('FirmveraPlugin.admin.what_to_sync');?></div>
+                <?php
+                foreach (['sync_clients', 'sync_invoices', 'sync_payments', 'sync_services', 'sync_renewals', 'sync_timeline', 'debug_log'] as $key) {
+                ?>
+                <div class="form-check">
+                    <?php
+                    $this->Form->fieldCheckbox($key, '1', ($settings[$key] ?? '0') === '1', ['id' => $key, 'class' => 'form-check-input']);
+                    ?>
+                    <label for="<?php echo $this->Html->safe($key);?>" class="form-check-label"><?php $this->_('FirmveraPlugin.admin.' . $key);?></label>
+                </div>
+                <?php } ?>
+            </div>
+        </div>
+
+    <?php $this->Widget->footer(); ?>
+    <div class="d-flex justify-content-end">
+        <?php $this->Form->fieldSubmit('save', $this->_('FirmveraPlugin.admin.save', true), ['class' => 'btn btn-primary']); ?>
+    </div>
+    <?php
+    $this->Form->end();
+    $this->Widget->end();
+
+    // ---------------------------------------------------------------
+    // Recent activity
+    // ---------------------------------------------------------------
+    $this->Widget->clear();
+    $this->Widget->setBodyWrapper(false);
+    $this->Widget->create($this->_('FirmveraPlugin.admin.log_heading', true), ['id' => 'firmvera_log']);
+    ?>
+        <?php if (!empty($logs)) { ?>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th class="text-nowrap"><?php $this->_('FirmveraPlugin.admin.col_when');?></th>
+                        <th><?php $this->_('FirmveraPlugin.admin.col_level');?></th>
+                        <th><?php $this->_('FirmveraPlugin.admin.col_record');?></th>
+                        <th><?php $this->_('FirmveraPlugin.admin.col_message');?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($logs as $log) { ?>
+                    <tr class="<?php echo $log->level === 'error' ? 'table-danger' : '';?>">
+                        <td class="text-nowrap"><?php echo $this->Html->safe(date('M j, g:i:s a', (int)$log->created_at));?></td>
+                        <td><?php $this->Html->_($log->level);?></td>
+                        <td class="text-nowrap"><?php if ($log->entity) { echo $this->Html->safe($entity_label($log->entity, $log->local_key)); } ?></td>
+                        <td><?php $this->Html->_($log->message);?></td>
+                    </tr>
+                    <?php } ?>
+                </tbody>
+            </table>
+        </div>
+        <?php } else { ?>
+        <div class="card-body text-center text-muted py-4"><?php $this->_('FirmveraPlugin.admin.no_log');?></div>
+        <?php } ?>
+    <?php
+    $this->Widget->end();
+    ?>
+</div>
