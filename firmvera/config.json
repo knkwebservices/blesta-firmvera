@@ -1,0 +1,12 @@
+{
+    "version": "1.0.0",
+    "name": "FirmveraPlugin.name",
+    "description": "FirmveraPlugin.description",
+    "logo": "views/default/images/logo.png",
+    "authors": [
+        {
+            "name": "K & K Web Services",
+            "url": "https://knkws.com"
+        }
+    ]
+}
