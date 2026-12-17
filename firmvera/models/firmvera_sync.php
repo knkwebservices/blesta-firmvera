@@ -489,7 +489,9 @@ class FirmveraSync extends FirmveraModel
      * Pick up changes no event reported: new invoices, payments applied to
      * invoices already in FirmVera, reversed payments, voided invoices, and new
      * tickets and orders. Only looks at records from the start date or already
-     * sent, so it never starts an unwanted backfill.
+     * sent, so it never starts an unwanted backfill. Records already in the queue
+     * are left alone: one that FirmVera rejected stays failed until it changes in
+     * Blesta or staff click Retry.
      */
     public function scan($company_id)
     {
@@ -503,9 +505,10 @@ class FirmveraSync extends FirmveraModel
                      INNER JOIN clients c ON c.id = i.client_id
                      INNER JOIN client_groups g ON g.id = c.client_group_id
                      LEFT JOIN firmvera_map m ON m.company_id = ? AND m.entity = 'invoice' AND m.local_key = i.id
-                     WHERE g.company_id = ? AND i.status = 'active' AND i.date_billed >= ? AND m.id IS NULL
+                     LEFT JOIN firmvera_queue q ON q.company_id = ? AND q.entity = 'invoice' AND q.local_key = i.id
+                     WHERE g.company_id = ? AND i.status = 'active' AND i.date_billed >= ? AND m.id IS NULL AND q.id IS NULL
                      LIMIT 500",
-                    $company_id, $company_id, $start
+                    $company_id, $company_id, $company_id, $start
                 )->fetchAll();
                 foreach ($rows as $r) {
                     $this->add($company_id, 'invoice', $r->id);
@@ -515,8 +518,9 @@ class FirmveraSync extends FirmveraModel
                 $rows = $this->Record->query(
                     "SELECT i.id FROM invoices i
                      INNER JOIN firmvera_map m ON m.company_id = ? AND m.entity = 'invoice' AND m.local_key = i.id
-                     WHERE i.status = 'void' AND m.remote_state = 'issued'",
-                    $company_id
+                     LEFT JOIN firmvera_queue q ON q.company_id = ? AND q.entity = 'invoice' AND q.local_key = i.id
+                     WHERE i.status = 'void' AND m.remote_state = 'issued' AND q.id IS NULL",
+                    $company_id, $company_id
                 )->fetchAll();
                 foreach ($rows as $r) {
                     $this->add($company_id, 'invoice', $r->id);
@@ -532,9 +536,10 @@ class FirmveraSync extends FirmveraModel
                         AND inv.local_key = a.invoice_id AND inv.remote_state = 'issued'
                      LEFT JOIN firmvera_map p ON p.company_id = ? AND p.entity = 'payment'
                         AND p.local_key = CONCAT(a.transaction_id, '-', a.invoice_id)
-                     WHERE p.id IS NULL
+                     LEFT JOIN firmvera_queue q ON q.company_id = ? AND q.entity = 'payment' AND q.local_key = CONCAT(a.transaction_id, '-', a.invoice_id)
+                     WHERE p.id IS NULL AND q.id IS NULL
                      LIMIT 500",
-                    $company_id, $company_id
+                    $company_id, $company_id, $company_id
                 )->fetchAll();
                 foreach ($rows as $r) {
                     $this->add($company_id, 'payment', $r->transaction_id . '-' . $r->invoice_id);
@@ -545,9 +550,10 @@ class FirmveraSync extends FirmveraModel
                     "SELECT p.local_key FROM firmvera_map p
                      INNER JOIN transactions t ON t.id = SUBSTRING_INDEX(p.local_key, '-', 1)
                      LEFT JOIN firmvera_map r ON r.company_id = p.company_id AND r.entity = 'refund' AND r.local_key = p.local_key
-                     WHERE p.company_id = ? AND p.entity = 'payment' AND r.id IS NULL
+                     LEFT JOIN firmvera_queue q ON q.company_id = ? AND q.entity = 'refund' AND q.local_key = p.local_key
+                     WHERE p.company_id = ? AND p.entity = 'payment' AND r.id IS NULL AND q.id IS NULL
                         AND t.status IN ('refunded', 'void', 'returned')",
-                    $company_id
+                    $company_id, $company_id
                 )->fetchAll();
                 foreach ($rows as $r) {
                     $this->add($company_id, 'refund', $r->local_key);
